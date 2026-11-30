@@ -56,7 +56,7 @@
 | `CF_Token` | Cloudflare API Token（`Zone → DNS → Edit`） |
 | `ACME_EMAIL` | 真实邮箱（接受 Let's Encrypt 通知） |
 | `DSM_USER` / `DSM_PASS` | DSM 管理员账号 / 密码（需在 `administrators` 组） |
-| `DSM_PORT` / `DSM_SCHEME` | 本地访问 DSM 的端口 / 协议，默认 `5001` / `https`；若你的 DSM 用 HTTP，则改成 `5000` / `http` 或你的实际端口 |
+| `DSM_PORT` / `DSM_SCHEME` | 本地访问 DSM 的端口 / 协议，默认 `5000` / `http`；若你的 DSM 用 HTTPS，则改成 `5001` / `https` 或你的实际端口 |
 | `DSM_CERT_DESC` | 证书在 DSM 里的描述名（默认 `acme-${DOMAIN}`） |
 | `DSM_DEVICE_NAME` / `DSM_DEVICE_ID` | 若 DSM 账号开了两步验证(OTP)，登录 DSM 勾“记住此设备”后填 device id；或用一个关了 2FA 的专用管理员 |
 | `EXTRA_CERT_DIR` | **可选**：额外把证书复制到该目录；**留空则不复制** |
@@ -133,7 +133,7 @@ sudo bash syno-cert.sh renew    # 立即做一次续签检查（未到期会跳�
   - 脚本用 `--nocron` 安装，规避了群晖无 `crontab` 的报错；
   - 解压出的 `acme.sh` 已自动 `chmod +x` 并用 `sh` 调用，规避“无可执行位”。
 - **部署到 DSM 失败（SSL 错误 / 连不上）**
-  - `DSM_PORT` / `DSM_SCHEME` 必须和本地实际一致（常见 `https`+`5001`，或 `http`+`5000`/自定义端口）；
+  - `DSM_PORT` / `DSM_SCHEME` 必须和本地实际一致（默认 `http`+`5000`；若用 HTTPS 则 `https`+`5001` 或你的实际端口）；
   - 可在 NAS 上测试：`curl http://localhost:5000/webapi/query.cgi?api=SYNO.API.Info&version=1&method=query&query=SYNO.API.Auth`（按你的协议/端口改），能返回 JSON 即为通。
 - **账号开了两步验证(2FA)**：填 `DSM_DEVICE_ID`，或建一个关闭 2FA 的专用管理员账号。
 - **续签显示“退出码 2”**：正常，表示证书**未到期、本次跳过**，不是失败。
