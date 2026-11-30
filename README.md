@@ -56,10 +56,11 @@
 2. **DSM → 控制面板 → 任务计划 → 新增 → 计划的任务 → 用户定义的脚本**，用户选 `root`，计划每天一次。
 3. **任务脚本**（一行，把 URL 换成你的私有直链）：
    ```bash
-   wget --no-check-certificate -O /root/syno-cert.sh "https://你的私有直链/syno-cert.sh" && chmod +x /root/syno-cert.sh && /bin/bash /root/syno-cert.sh auto 2>&1 | tee -a /root/.acme.sh/acme-cron.log
+   wget --no-check-certificate -O /root/syno-cert.sh "https://你的私有直链/syno-cert.sh"&&chmod +x /root/syno-cert.sh&&/bin/bash /root/syno-cert.sh auto 2>&1 | tee -a /root/.acme.sh/acme-cron.log
    ```
    - `wget` 拉取 → `chmod` 赋权 → `auto` 执行（首次自动签发、之后到期才续期）→ `tee` 同时写日志（群晖任务计划前台可控是否发邮件）。
    - `--no-check-certificate` 仅用于自签证书的私有直链；受信任 HTTPS 可去掉。
+   - 注意：命令里的 `&&` 前后**不要加空格**（否则可能提示连接符错误）。
 4. 保存后**手动点一次"运行"**验证；成功后保持每天计划即可，长期不用管。
 
 > 只想拉取一次、之后用本地脚本：把命令改成 `[ -f /root/syno-cert.sh ] || wget --no-check-certificate -O /root/syno-cert.sh "https://你的私有直链/syno-cert.sh"; chmod +x /root/syno-cert.sh; /bin/bash /root/syno-cert.sh auto 2>&1 | tee -a /root/.acme.sh/acme-cron.log`
