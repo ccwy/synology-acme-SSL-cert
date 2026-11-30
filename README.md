@@ -33,16 +33,17 @@
 ## 🚀 快速开始
 
 1. 把 `syno-cert.sh` 上传到 NAS，例如 `/root/syno-cert.sh`
-2. 编辑顶部【配置区】，填好域名、Cloudflare Token、DSM 账号密码、邮箱（见下一节）
-3. 运行：
+2. 赋可执行权限：`chmod +x /root/syno-cert.sh`
+3. 编辑顶部【配置区】，填好域名、Cloudflare Token、DSM 账号密码、邮箱（见下一节）
+4. 运行：
    ```bash
    sudo bash /root/syno-cert.sh
    ```
    出现菜单后选 **`1` 首次签发**
-4. 首次部署成功后，打开 **DSM → 控制面板 → 安全性 → 证书**：
+5. 首次部署成功后，打开 **DSM → 控制面板 → 安全性 → 证书**：
    - 把新证书（描述名默认 `acme-你的域名`）点【设为默认】
    - 给反向代理 / Synology Drive 等服务绑定该证书
-5. 到 **DSM → 任务计划** 增加每天一次的 `auto` 任务（见「自动续期」）
+6. 到 **DSM → 任务计划** 增加每天一次的 `auto` 任务（见「自动续期」）
 
 ---
 
@@ -55,13 +56,13 @@
 2. **DSM → 控制面板 → 任务计划 → 新增 → 计划的任务 → 用户定义的脚本**，用户选 `root`，计划每天一次。
 3. **任务脚本**（一行，把 URL 换成你的私有直链）：
    ```bash
-   wget --no-check-certificate -O /root/syno-cert.sh "https://你的私有直链/syno-cert.sh" && chmod 700 /root/syno-cert.sh && /bin/bash /root/syno-cert.sh auto 2>&1 | tee -a /root/.acme.sh/acme-cron.log
+   wget --no-check-certificate -O /root/syno-cert.sh "https://你的私有直链/syno-cert.sh" && chmod +x /root/syno-cert.sh && /bin/bash /root/syno-cert.sh auto 2>&1 | tee -a /root/.acme.sh/acme-cron.log
    ```
    - `wget` 拉取 → `chmod` 赋权 → `auto` 执行（首次自动签发、之后到期才续期）→ `tee` 同时写日志（群晖任务计划前台可控是否发邮件）。
    - `--no-check-certificate` 仅用于自签证书的私有直链；受信任 HTTPS 可去掉。
 4. 保存后**手动点一次"运行"**验证；成功后保持每天计划即可，长期不用管。
 
-> 只想拉取一次、之后用本地脚本：把命令改成 `[ -f /root/syno-cert.sh ] || wget --no-check-certificate -O /root/syno-cert.sh "https://你的私有直链/syno-cert.sh"; chmod 700 /root/syno-cert.sh; /bin/bash /root/syno-cert.sh auto 2>&1 | tee -a /root/.acme.sh/acme-cron.log`
+> 只想拉取一次、之后用本地脚本：把命令改成 `[ -f /root/syno-cert.sh ] || wget --no-check-certificate -O /root/syno-cert.sh "https://你的私有直链/syno-cert.sh"; chmod +x /root/syno-cert.sh; /bin/bash /root/syno-cert.sh auto 2>&1 | tee -a /root/.acme.sh/acme-cron.log`
 >
 > 安全建议：首次签发成功后，可把该私有直链下线或加访问限制；并定期轮换 Cloudflare Token / DSM 密码。
 
