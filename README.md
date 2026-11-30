@@ -46,6 +46,25 @@
 
 ---
 
+## 🖥️ 不想开 SSH？用「私有直链 + 任务计划」免 SSH 部署
+
+连 SSH 都不用开：把**配置已填好**的 `syno-cert.sh` 放到一个**私有直链**，让 DSM「任务计划」用 `wget` 拉取并执行即可。
+
+1. **准备带配置的脚本**：先编辑好 `DOMAIN / CF_Token / ACME_EMAIL / DSM_USER / DSM_PASS / DSM_PORT / DSM_SCHEME ...`，把整份 `syno-cert.sh` 上传到你的**私有直链**（私有文件服务 / 私有对象存储等）。
+   > ⚠️ 文件内含 **Cloudflare Token 和 DSM 密码**，务必私有存放，切勿公开分享。
+2. **DSM → 控制面板 → 任务计划 → 新增 → 计划的任务 → 用户定义的脚本**，用户选 `root`，计划每天一次。
+3. **任务脚本**（一行，把 URL 换成你的私有直链）：
+   ```bash
+   wget --no-check-certificate -O /root/syno-cert.sh "https://你的私有直链/syno-cert.sh" && chmod 700 /root/syno-cert.sh && /bin/bash /root/syno-cert.sh auto 2>&1 | tee -a /root/.acme.sh/acme-cron.log
+   ```
+   - `wget` 拉取 → `chmod` 赋权 → `auto` 执行（首次自动签发、之后到期才续期）→ `tee` 同时写日志（群晖任务计划前台可控是否发邮件）。
+   - `--no-check-certificate` 仅用于自签证书的私有直链；受信任 HTTPS 可去掉。
+4. 保存后**手动点一次"运行"**验证；成功后保持每天计划即可，长期不用管。
+
+> 只想拉取一次、之后用本地脚本：把命令改成 `[ -f /root/syno-cert.sh ] || wget --no-check-certificate -O /root/syno-cert.sh "https://你的私有直链/syno-cert.sh"; chmod 700 /root/syno-cert.sh; /bin/bash /root/syno-cert.sh auto 2>&1 | tee -a /root/.acme.sh/acme-cron.log`
+>
+> 安全建议：首次签发成功后，可把该私有直链下线或加访问限制；并定期轮换 Cloudflare Token / DSM 密码。
+
 ## ⚙️ 配置区说明
 
 | 变量 | 说明 |
