@@ -1,0 +1,158 @@
+# 群晖 ACME 证书自动更新
+
+在 **群晖 DSM 7** 上，用 [acme.sh](https://github.com/acmesh-official/acme.sh) + **Cloudflare DNS-01** 为 **Let's Encrypt** 证书做全自动 **签发 / 续期**，签发后**自动部署进 DSM 证书库**，并可选把证书**复制到指定目录**（自动对齐 DSM 共享文件夹权限）。
+
+> 一条命令、设置一次、长期不用管。
+
+---
+
+## ✨ 功能特性
+
+- **全自动**：首次签发、到期续期、强制重签，一个脚本搞定
+- **交互菜单 + 命令行**：菜单 `1~7`，也支持 `bash syno-cert.sh <命令>` 直接运行
+- **多种签发组合**：单域名 / 泛域名 `*.域名` / 两者一起
+- **自动部署到 DSM**：通过 `synology_dsm` 钩子把证书导入 DSM 证书库
+- **可选同步目录**：把证书复制到指定目录，并自动对齐属主与 ACL 权限
+- **中文日志**：脚本输出中文摘要，acme.sh 的英文原始输出单独写日志，便于排查
+- **续期用 DSM「任务计划」**：群晖没有可用的 `crontab`，故用任务计划，不依赖系统 cron
+- **幂等**：证书没变化时不会重复部署 / 复制
+- **一键卸载**
+
+---
+
+## 📋 环境要求
+
+- 群晖 **DSM 7**，并开启 SSH（控制面板 → 终端机与 SNMP → 启用 SSH）
+- 用 `administrators` 组账号 SSH 登录；脚本以 `root` 运行
+- 一个托管在 **Cloudflare** 的域名 + **API Token**（权限：`Zone → DNS → Edit`）
+- 一个**真实邮箱**（Let's Encrypt 通知用，不能用 example.com）
+- `curl` 或 `wget`（DSM 自带）、`openssl`（DSM 自带）
+
+---
+
+## 🚀 快速开始
+
+1. 把 `syno-cert.sh` 上传到 NAS，例如 `/root/syno-cert.sh`
+2. 编辑顶部【配置区】，填好域名、Cloudflare Token、DSM 账号密码、邮箱（见下一节）
+3. 运行：
+   ```bash
+   sudo bash /root/syno-cert.sh
+   ```
+   出现菜单后选 **`1` 首次签发**
+4. 首次部署成功后，打开 **DSM → 控制面板 → 安全性 → 证书**：
+   - 把新证书（描述名默认 `acme-你的域名`）点【设为默认】
+   - 给反向代理 / Synology Drive 等服务绑定该证书
+5. 到 **DSM → 任务计划** 增加每天一次的 `auto` 任务（见「自动续期」）
+
+---
+
+## ⚙️ 配置区说明
+
+| 变量 | 说明 |
+|---|---|
+| `DOMAIN` | 你的域名，**不带 `www`、不带 `*`**（例如 `example.com`） |
+| `INCLUDE_APEX` | `yes/no`，是否包含裸域名 `DOMAIN` 本身 |
+| `INCLUDE_WILDCARD` | `yes/no`，是否包含 `*.DOMAIN` 泛域名 |
+| `CF_Token` | Cloudflare API Token（`Zone → DNS → Edit`） |
+| `ACME_EMAIL` | 真实邮箱（接受 Let's Encrypt 通知） |
+| `DSM_USER` / `DSM_PASS` | DSM 管理员账号 / 密码（需在 `administrators` 组） |
+| `DSM_PORT` / `DSM_SCHEME` | 本地访问 DSM 的端口 / 协议，默认 `5001` / `https`；若你的 DSM 用 HTTP，则改成 `5000` / `http` 或你的实际端口 |
+| `DSM_CERT_DESC` | 证书在 DSM 里的描述名（默认 `acme-${DOMAIN}`） |
+| `DSM_DEVICE_NAME` / `DSM_DEVICE_ID` | 若 DSM 账号开了两步验证(OTP)，登录 DSM 勾“记住此设备”后填 device id；或用一个关了 2FA 的专用管理员 |
+| `EXTRA_CERT_DIR` | **可选**：额外把证书复制到该目录；**留空则不复制** |
+| `ACME_TARBALL_URL` | acme.sh 安装包来源，默认官方 GitHub；可换成自建镜像加速（失败会自动回退官方） |
+
+**三种签发组合：**
+
+| 需求 | INCLUDE_APEX | INCLUDE_WILDCARD |
+|---|---|---|
+| 只签单域名（`example.com`） | `yes` | `no` |
+| 只签泛域名（`*.example.com`） | `no` | `yes` |
+| 裸域名 + 泛域名都签 | `yes` | `yes` |
+
+---
+
+## 🧭 菜单与命令
+
+运行 `sudo bash syno-cert.sh` 会弹出交互菜单；也支持命令行直接指定：
+
+| 序号 | 命令 | 作用 |
+|---|---|---|
+| `1` | `issue` | 首次签发（+ 部署到 DSM + 同步到目录） |
+| `2` | `renew` | 续签检查（**到期才续**，未到期自动跳过） |
+| `3` | `reissue` / `force` | 强制重新签发（无视到期时间，会生成新私钥） |
+| `4` | `uninstall` | 卸载（仅删除 `/root/.acme.sh`，不动 DSM 和其它目录） |
+| `5` | `redeploy` / `deploy` | 仅重新部署 + 同步当前证书（不重签） |
+| `6` | `help` | 显示菜单 |
+| `7` | `auto` | 自动：证书不存在→首次签发；已存在→到期才续（**放任务计划用**） |
+
+示例：
+
+```bash
+sudo bash syno-cert.sh 1        # 首次签发
+sudo bash syno-cert.sh auto     # 自动（首次签发 / 到期续期）
+sudo bash syno-cert.sh renew    # 立即做一次续签检查（未到期会跳过）
+```
+
+---
+
+## ⏰ 自动续期（推荐：DSM 任务计划）
+
+群晖没有可直接使用的 `crontab`，请用 **控制面板 → 任务计划**：
+
+1. 控制面板 → 任务计划 → 新增 → **计划的任务** → **用户定义的脚本**
+2. 用户：`root`
+3. 计划：每天一次（例如 03:00）
+4. 任务脚本（整段复制）：
+
+```bash
+/bin/bash "/root/syno-cert.sh" auto 2>&1 | tee -a /root/.acme.sh/acme-cron.log
+```
+
+- `auto`：证书不存在就直接签发；已存在则**到期才续签**（未到期自动跳过），设置一次长期不管。
+- `tee -a`：同时写入日志文件并输出到标准输出 —— 群晖「任务计划」里可在前台控制**是否把运行结果发邮件**（关了就不发）。
+- 注意：`/root/syno-cert.sh` 换成你实际的脚本路径。
+
+---
+
+## 📁 目录与日志
+
+| 内容 | 路径 |
+|---|---|
+| acme.sh 与证书 | `/root/.acme.sh` |
+| 凭据/参数（600） | `/root/.acme.sh/acme_env` |
+| acme 英文原始日志 | `/root/.acme.sh/acme-raw.log` |
+| 续期任务日志 | `/root/.acme.sh/acme-cron.log` |
+
+---
+
+## ❓ 常见问题
+
+- **acme.sh 安装失败**
+  - 确认 NAS 能访问 `github.com` 或你填的镜像；
+  - 脚本用 `--nocron` 安装，规避了群晖无 `crontab` 的报错；
+  - 解压出的 `acme.sh` 已自动 `chmod +x` 并用 `sh` 调用，规避“无可执行位”。
+- **部署到 DSM 失败（SSL 错误 / 连不上）**
+  - `DSM_PORT` / `DSM_SCHEME` 必须和本地实际一致（常见 `https`+`5001`，或 `http`+`5000`/自定义端口）；
+  - 可在 NAS 上测试：`curl http://localhost:5000/webapi/query.cgi?api=SYNO.API.Info&version=1&method=query&query=SYNO.API.Auth`（按你的协议/端口改），能返回 JSON 即为通。
+- **账号开了两步验证(2FA)**：填 `DSM_DEVICE_ID`，或建一个关闭 2FA 的专用管理员账号。
+- **续签显示“退出码 2”**：正常，表示证书**未到期、本次跳过**，不是失败。
+- **证书复制到目录后 DSM 访问不到**：脚本会自动对齐属主与 ACL；若仍不行，检查该目录所在共享文件夹的权限设置。
+- **安全提醒**：私钥敏感，请勿把权限改成 `777/666`。
+
+---
+
+## 🗑️ 卸载
+
+```bash
+sudo bash syno-cert.sh uninstall
+# 或选菜单 4，输入 YES 确认
+```
+
+仅删除 `/root/.acme.sh`（acme.sh 本体、证书、日志、凭据都在里面）；**不会**动 DSM 证书库、任务计划和其他目录 — 这些如需清理请自行在 DSM 界面删除。
+
+---
+
+## 📄 许可
+
+MIT License（使用即表示你自行承担相关风险；请妥善保管私钥与凭据）。
