@@ -28,8 +28,8 @@ ACME_EMAIL="you@your-real-domain.com"     # 接收 Let's Encrypt 通知的邮箱
 
 DSM_USER="admin"                          # DSM 管理员账号（必须在 administrators 组）
 DSM_PASS="在这里填DSM密码"                  # DSM 密码
-DSM_PORT="5001"                           # DSM 端口，默认 5001（HTTPS）；若你的 DSM 用 HTTP，改成 5000 或实际端口
-DSM_SCHEME="https"                        # 本地访问 DSM 的协议：https(默认5001) 或 http(默认5000)，须与端口匹配
+DSM_PORT="5000"                           # DSM 端口，默认 5000（HTTP）；如你的 DSM 用 HTTPS，改成 5001 或实际端口
+DSM_SCHEME="http"                         # 本地访问 DSM 的协议：http(默认5000) 或 https(默认5001)，须与端口匹配
 DSM_CERT_DESC="acme-${DOMAIN}"            # 证书在 DSM 里的描述名，随便起（不要含反斜杠）
 
 # 若 DSM 账号开了两步验证(OTP)：登录 DSM 勾选“记住此设备”，
