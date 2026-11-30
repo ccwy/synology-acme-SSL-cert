@@ -30,20 +30,52 @@
 
 ---
 
-## 🚀 快速开始
+## 🧑‍💻 首次使用（详细步骤）
 
-1. 把 `syno-cert.sh` 上传到 NAS，例如 `/root/syno-cert.sh`
-2. 赋可执行权限：`chmod +x /root/syno-cert.sh`
-3. 编辑顶部【配置区】，填好域名、Cloudflare Token、DSM 账号密码、邮箱（见下一节）
-4. 运行：
-   ```bash
-   sudo bash /root/syno-cert.sh
-   ```
-   出现菜单后选 **`1` 首次签发**
-5. 首次部署成功后，打开 **DSM → 控制面板 → 安全性 → 证书**：
-   - 把新证书（描述名默认 `acme-你的域名`）点【设为默认】
-   - 给反向代理 / Synology Drive 等服务绑定该证书
-6. 到 **DSM → 任务计划** 增加每天一次的 `auto` 任务（见「自动续期」）
+> 前提：已开启 SSH（控制面板 → 终端机与 SNMP → 启用 SSH），并准备好 Cloudflare API Token（`Zone → DNS → Edit`）和一个真实邮箱。
+
+### 第 1 步：把脚本放到 NAS 并赋权
+- 用 SSH / File Station 把 `syno-cert.sh` 放到 NAS（示例 `/root/syno-cert.sh`）；
+- 赋可执行权限：
+  ```bash
+  chmod +x /root/syno-cert.sh
+  ```
+
+### 第 2 步：填写配置区（脚本顶部）
+用 `vi/nano` 或 DSM 文本编辑器打开脚本，逐项填写（详见下一节「配置区说明」）：
+- `DOMAIN`：你的域名（不带 `www`、不带 `*`）；
+- `INCLUDE_APEX` / `INCLUDE_WILDCARD`：单域名 / 泛域名 / 两者，按需选择；
+- `CF_Token`：Cloudflare API Token，仅用于 DNS-01 验证域名归属；
+- `ACME_EMAIL`：真实邮箱（接收 Let's Encrypt 到期通知）；
+- `DSM_USER` / `DSM_PASS`：**群晖管理员账号密码**（用途见「为什么需要群晖管理员账号密码？」）；
+- `DSM_PORT` / `DSM_SCHEME`：默认 `5000` / `http`；你的 DSM 若用 HTTPS，改成 `5001` / `https` 或实际端口；
+- `EXTRA_CERT_DIR`：可选，把证书再复制一份到某目录就填绝对路径，否则**留空**；
+- 若开了两步验证(2FA)：填 `DSM_DEVICE_NAME` / `DSM_DEVICE_ID`，或用一个关闭 2FA 的专用管理员。
+
+### 第 3 步：首次运行（选 1）
+```bash
+sudo bash /root/syno-cert.sh
+```
+出现菜单后选 **`1` 首次签发**。首次会自动下载安装 acme.sh（需联网），随后依次：**签发证书 → 部署到 DSM →（可选）同步到目录 → 打印中文摘要和证书到期时间**。
+
+### 第 4 步：在 DSM 里启用证书
+打开 **DSM → 控制面板 → 安全性 → 证书**：
+- 找到新证书（描述名默认 `acme-你的域名`），点【设为默认】；
+- 给反向代理 / Synology Drive 等需要它的服务绑定该证书。
+
+### 第 5 步：验证
+- 浏览器访问 `https://你的域名`，确认证书是新签发的；
+- 或查看脚本末尾打印的证书路径（位于 `/root/.acme.sh/<证书标识>_ecc/`）。
+
+### 第 6 步：设置自动续期（一次即可）
+到 **DSM → 任务计划 → 新增 → 计划的任务 → 用户定义的脚本**，用户 `root`、每天一次，任务脚本：
+```bash
+/bin/bash "/root/syno-cert.sh" auto 2>&1 | tee -a /root/.acme.sh/acme-cron.log
+```
+
+### 第 7 步：验证续期任务
+在该任务上点一次“运行”，打开 `/root/.acme.sh/acme-cron.log`，应能看到中文记录，例如：
+`证书尚未到期，本次无需续签；下次续签时间：…`。
 
 ---
 
@@ -90,6 +122,33 @@
 | 只签单域名（`example.com`） | `yes` | `no` |
 | 只签泛域名（`*.example.com`） | `no` | `yes` |
 | 裸域名 + 泛域名都签 | `yes` | `yes` |
+
+---
+
+## 🔐 为什么需要群晖管理员账号密码？
+
+- 本脚本签发证书后，会通过 acme.sh 的 **`synology_dsm` 部署钩子**，以管理员身份**登录 DSM 本地 Web API**（默认 `http://localhost:5000`），把新证书**导入 DSM 系统证书库**，这样 DSM 的反向代理、Synology Drive、Web 服务等才能用上该证书。
+- 登录 DSM 需要管理员凭据，所以要在配置里填 `DSM_USER` / `DSM_PASS`（账号须在 `administrators` 组）。
+- 这是**本机 localhost 内部调用**：账号密码只用于登录你**自己 NAS 的 DSM 接口**，**不会发送到 Let's Encrypt、Cloudflare 或任何第三方/外网**。
+- 若账号开了两步验证(2FA)，需额外填 `DSM_DEVICE_ID`，或单独建一个**关闭 2FA 的专用管理员**账号给本脚本使用。
+
+> 一句话：`CF_Token` 用来向 Let's Encrypt 证明「域名是你的」（DNS-01）；`DSM_USER/DSM_PASS` 用来把签好的证书「装进你的群晖」。用途不同，缺一不可。
+
+## 🔒 敏感信息存放在哪里？
+
+| 敏感信息 | 存放位置 | 说明 |
+|---|---|---|
+| 你填写的原文（`CF_Token`、DSM 账号密码） | `syno-cert.sh` 脚本本身 | 明文；建议 `chmod 600`，**切勿提交到公开仓库或公开分享** |
+| 运行时使用的凭据（`CF_Token`、`SYNO_USERNAME/PASSWORD` 等） | `/root/.acme.sh/acme_env`（权限 `600`） | 脚本运行时写入，供部署钩子与续期使用 |
+| acme.sh 自行保存的 DNS/部署参数 | `/root/.acme.sh/` 下的 `account.conf`、各证书目录内的 `*.conf` | acme.sh 保存所需参数（仅 root 可读） |
+| 私钥 / 证书 | `/root/.acme.sh/<证书标识>_ecc/` | 私钥敏感，勿外泄 |
+| 运行日志 | `/root/.acme.sh/acme-raw.log`、`/root/.acme.sh/acme-cron.log` | 便于排查问题 |
+
+**安全建议：**
+- `/root/.acme.sh` 与 `syno-cert.sh` 建议仅 root 可读，不要放到公开共享目录；
+- 用「私有直链」分发脚本时务必私有、加访问限制，首次签发成功后建议下线；
+- 定期轮换 Cloudflare Token 与 DSM 密码；
+- 卸载（`bash syno-cert.sh uninstall`，删除 `/root/.acme.sh`）会连同 `acme_env` 与 acme.sh 保存的凭据一并清除。
 
 ---
 
