@@ -206,6 +206,26 @@ sudo bash syno-cert.sh renew    # 立即做一次续签检查（未到期会跳�
 
 ---
 
+## 📄 生成的证书文件说明
+
+acme.sh 每次签发生成 4 个文件（ECC 证书位于 `/root/.acme.sh/<证书标识>_ecc/`；脚本同步到 `EXTRA_CERT_DIR` 时是同样内容的副本）：
+
+| 文件 | 内容 | 用途 / 用在哪 |
+|---|---|---|
+| `<域名>.key` | 私钥（EC / RSA） | 服务器私钥，与证书配对使用，**务必保密** |
+| `<域名>.cer` | **仅叶子证书**（你的站点证书，1 张） | 只含站点证书、**不含中间证书**；仅适合“证书/链分开填”的软件（如老式 Apache 的 `SSLCertificateFile`），单独拿去多数项目会因**缺中间证书**报错 |
+| `ca.cer` | **中间证书**（Intermediate CA，1 张） | 配 `<域名>.cer` 用（Apache 的 `SSLCertificateChainFile`），或自行拼链 |
+| `fullchain.cer` | **叶子 + 中间证书**（≥2 张） | **最常用**：一条即含完整链。nginx `ssl_certificate`、Go / Node / Python / Java、反向代理、“证书上传”等**通用推荐** |
+
+要点说明：
+
+- **`.cer` 只是文件名，内容是 PEM 文本**（以 `-----BEGIN CERTIFICATE-----` 开头），不是二进制 DER。
+- **给第三方程序/服务，优先用 `fullchain.cer` + `<域名>.key`**。
+- **群晖自动导入是“带中间证书”的**：`synology_dsm` 钩子会把 `key`（私钥）+ `cert`（叶子证书）+ `inter_cert`（中间证书）三部分一起导入 DSM，由 DSM 合成完整链，所以 **DSM 证书库不缺中间证书**。
+- 需要 DER / PFX 等其它格式时自行转换（见「常见问题」）。
+
+---
+
 ## ❓ 常见问题
 
 - **acme.sh 安装失败**
@@ -218,6 +238,11 @@ sudo bash syno-cert.sh renew    # 立即做一次续签检查（未到期会跳�
 - **账号开了两步验证(2FA)**：填 `DSM_DEVICE_ID`，或建一个关闭 2FA 的专用管理员账号。
 - **续签显示“退出码 2”**：正常，表示证书**未到期、本次跳过**，不是失败。
 - **证书复制到目录后 DSM 访问不到**：脚本会自动对齐属主与 ACL；若仍不行，检查该目录所在共享文件夹的权限设置。
+- **`<域名>.cer` 导入某些项目报“证书错误”，换 `fullchain.cer` 就正常？**
+  - `<域名>.cer` 只有叶子证书、**缺中间证书**；`fullchain.cer` = 叶子 + 中间，**链完整**。
+  - 浏览器/系统常能自动补中间证书，但很多程序/库（Java、Go、Python、部分客户端）不会补 → 报“无法验证/证书不受信任”。
+  - 结论：**给第三方统一用 `fullchain.cer`**；需要“证书/链分开”的用 `<域名>.cer`（cert）+ `ca.cer`（chain）。
+  - 转 DER / PFX：`openssl x509 -in <域名>.cer -outform der -out <域名>.der`；`openssl pkcs12 -export -out <域名>.pfx -inkey <域名>.key -in fullchain.cer`。
 - **安全提醒**：私钥敏感，请勿把权限改成 `777/666`。
 
 ---
