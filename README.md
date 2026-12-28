@@ -49,7 +49,7 @@
 - `ACME_EMAIL`：真实邮箱（接收 Let's Encrypt 到期通知）；
 - `DSM_USER` / `DSM_PASS`：**群晖管理员账号密码**（用途见「为什么需要群晖管理员账号密码？」）；
 - `DSM_PORT` / `DSM_SCHEME`：默认 `5000` / `http`；你的 DSM 若用 HTTPS，改成 `5001` / `https` 或实际端口；
-- `EXTRA_CERT_DIR`：可选，把证书再复制一份到某目录就填绝对路径，否则**留空**；
+- `EXTRA_CERT_DIR`：可选，把证书再复制到目录就填绝对路径，多个目录用空格或逗号分隔，否则**留空**；
 - 若开了两步验证(2FA)：填 `DSM_DEVICE_NAME` / `DSM_DEVICE_ID`，或用一个关闭 2FA 的专用管理员。
 
 ### 第 3 步：首次运行（选 1）
@@ -112,7 +112,7 @@ sudo bash /root/syno-cert.sh
 | `DSM_PORT` / `DSM_SCHEME` | 本地访问 DSM 的端口 / 协议，默认 `5000` / `http`；若你的 DSM 用 HTTPS，则改成 `5001` / `https` 或你的实际端口 |
 | `DSM_CERT_DESC` | 证书在 DSM 里的描述名（默认 `acme-${DOMAIN}`） |
 | `DSM_DEVICE_NAME` / `DSM_DEVICE_ID` | 若 DSM 账号开了两步验证(OTP)，登录 DSM 勾“记住此设备”后填 device id；或用一个关了 2FA 的专用管理员 |
-| `EXTRA_CERT_DIR` | **可选**：额外把证书复制到该目录；**留空则不复制** |
+| `EXTRA_CERT_DIR` | **可选**：额外把证书复制到目录，多个用空格或逗号分隔；**留空则不复制** |
 | `ACME_TARBALL_URL` | acme.sh 安装包来源，默认官方 GitHub；可换成自建镜像加速（失败会自动回退官方） |
 
 **三种签发组合：**

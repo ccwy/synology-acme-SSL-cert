@@ -37,8 +37,9 @@ DSM_CERT_DESC="acme-${DOMAIN}"            # 证书在 DSM 里的描述名，随�
 DSM_DEVICE_NAME=""
 DSM_DEVICE_ID=""
 
-# 可选：把签好的证书额外同步到一个目录，方便下载 / 给其他服务取用。
-# 留空 "" 则不额外同步；填绝对路径则：在【首次签发 / 续签成功 / 尚未成功部署过 / 手动 redeploy】时才同步到该目录（单纯重跑不会重复同步）。
+# 可选：把签好的证书额外同步到一个或多个目录，方便下载 / 给其他服务取用。
+# 留空 "" 则不额外同步；填绝对路径则：在【首次签发 / 续签成功 / 尚未成功部署过 / 手动 redeploy】时才同步到这些目录（单纯重跑不会重复同步）。
+# 多个目录用空格或逗号分隔，如：EXTRA_CERT_DIR="/volume1/cert /volume1/docker/app/cert"
 EXTRA_CERT_DIR=""
 
 # acme.sh 安装包来源（默认官方 GitHub；如需加速可改自建镜像，失败会自动回退官方）。
@@ -211,24 +212,27 @@ deploy_and_sync() {
   fi
   run_acme "部署证书到群晖 DSM" --deploy -d "$CERT_ID" --deploy-hook synology_dsm
   if [ -n "$EXTRA_CERT_DIR" ]; then
-    log "同步证书到：${EXTRA_CERT_DIR}"
-    mkdir -p "$EXTRA_CERT_DIR"
-    run_acme "同步证书到目录" --install-cert -d "$CERT_ID" \
-      --key-file       "${EXTRA_CERT_DIR}/${DOMAIN}.key" \
-      --fullchain-file "${EXTRA_CERT_DIR}/${DOMAIN}.fullchain.cer" \
-      --cert-file      "${EXTRA_CERT_DIR}/${DOMAIN}.cer" \
-      --ca-file        "${EXTRA_CERT_DIR}/${DOMAIN}.ca.cer"
-    _ref_dir="$(dirname "$EXTRA_CERT_DIR")"
-    if stat -c '%u:%g' "$_ref_dir" >/dev/null 2>&1; then
-      chown -R "$(stat -c '%u:%g' "$_ref_dir")" "$EXTRA_CERT_DIR" 2>/dev/null || true
-    fi
-    if command -v synoacltool >/dev/null 2>&1; then
-      synoacltool -enforce-inherit "$EXTRA_CERT_DIR" >/dev/null 2>&1 || true
-      for _f in "$EXTRA_CERT_DIR"/*; do
-        [ -f "$_f" ] || continue
-        synoacltool -enforce-inherit "$_f" >/dev/null 2>&1 || true
-      done
-    fi
+    local _dir
+    for _dir in ${EXTRA_CERT_DIR//,/ }; do
+      log "同步证书到：${_dir}"
+      mkdir -p "$_dir"
+      run_acme "同步证书到目录 ${_dir}" --install-cert -d "$CERT_ID" \
+        --key-file       "${_dir}/${DOMAIN}.key" \
+        --fullchain-file "${_dir}/${DOMAIN}.fullchain.cer" \
+        --cert-file      "${_dir}/${DOMAIN}.cer" \
+        --ca-file        "${_dir}/${DOMAIN}.ca.cer"
+      _ref_dir="$(dirname "$_dir")"
+      if stat -c '%u:%g' "$_ref_dir" >/dev/null 2>&1; then
+        chown -R "$(stat -c '%u:%g' "$_ref_dir")" "$_dir" 2>/dev/null || true
+      fi
+      if command -v synoacltool >/dev/null 2>&1; then
+        synoacltool -enforce-inherit "$_dir" >/dev/null 2>&1 || true
+        for _f in "$_dir"/*; do
+          [ -f "$_f" ] || continue
+          synoacltool -enforce-inherit "$_f" >/dev/null 2>&1 || true
+        done
+      fi
+    done
   fi
   touch "$DEPLOY_MARKER"
   if [ -n "$EXTRA_CERT_DIR" ]; then
@@ -310,7 +314,9 @@ do_renew() {
     _next="$(cert_next_renew)"
     if [ -n "$_next" ]; then log "证书尚未到期，本次无需续签；下次续签时间：$_next"; else log "证书尚未到期，本次无需续签。"; fi
   else
-    log "续签已完成（如已续签，会自动重新部署到 DSM 并同步到目录）。"
+    log "续签已完成，重新部署到 DSM 并同步到全部目录 ..."
+    # acme.sh 只保存最后一次 --install-cert 的目录，多目录同步须由脚本逐个执行
+    deploy_and_sync 1
   fi
   log "结束。"
 }
