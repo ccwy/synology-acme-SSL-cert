@@ -57,15 +57,39 @@ SELF="$(cd "$(dirname "$0")" >/dev/null 2>&1 && pwd)/$(basename "$0")"
 log() { printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"; }
 run_acme() {
   # 用法：run_acme "中文动作" <acme 参数...>；acme 原始英文输出写入 RAW_LOG，只在日志里显示中文摘要
+  # 任务进行中显示动态进度条（终端）或每 10 秒一条进行中日志（任务计划等非终端）
   local desc="$1"; shift
-  local out rc
-  if out="$("$ACME_BIN" "$@" 2>&1)"; then rc=0; else rc=$?; fi
+  local out rc _tmp _pid _start _elapsed _pos _bar _i
+  _tmp="$(mktemp)"
+  "$ACME_BIN" "$@" >"$_tmp" 2>&1 &
+  _pid=$!
+  _start="$(date +%s)"
+  while kill -0 "$_pid" 2>/dev/null; do
+    _elapsed=$(( $(date +%s) - _start ))
+    if [ -t 1 ]; then
+      _pos=$(( _elapsed % 20 ))
+      _bar=""
+      for _i in $(seq 0 19); do
+        if [ "$_i" -eq "$_pos" ]; then _bar="${_bar}█"; else _bar="${_bar}░"; fi
+      done
+      printf '\r[%s] %s [%s] %ds ' "$(date '+%H:%M:%S')" "$desc" "$_bar" "$_elapsed"
+    elif [ "$_elapsed" -gt 0 ] && [ $(( _elapsed % 10 )) -eq 0 ]; then
+      log "… ${desc} 进行中（已 ${_elapsed}s）"
+    fi
+    sleep 1
+  done
+  if wait "$_pid"; then rc=0; else rc=$?; fi
+  [ -t 1 ] && printf '\r%*s\r' 80 ''
+  out="$(cat "$_tmp")"; rm -f "$_tmp"
+  LAST_ACME_OUT="$out"
   printf '===== [%s] %s =====\n%s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$desc" "$out" >>"$RAW_LOG"
   if [ "$rc" -ne 0 ]; then
-    log "✗ ${desc} 失败（退出码 $rc）；英文详情见 ${RAW_LOG}"
+    if [ "$rc" != "${ACME_SKIP_RC:-}" ]; then
+      log "✗ ${desc} 失败（退出码 $rc）；英文详情见 ${RAW_LOG}"
+    fi
     return "$rc"
   fi
-  log "✓ ${desc} 完成"
+  log "✓ ${desc} 完成（$(( $(date +%s) - _start ))s）"
   return 0
 }
 cert_conf_file() {
@@ -210,13 +234,13 @@ deploy_and_sync() {
     log "证书未变化，跳过部署到 DSM 与同步（如需强制：bash $0 redeploy）"
     return 0
   fi
-  run_acme "部署证书到群晖 DSM" --deploy -d "$CERT_ID" --deploy-hook synology_dsm
+  run_acme "[部署] 部署证书到群晖 DSM" --deploy -d "$CERT_ID" --deploy-hook synology_dsm
   if [ -n "$EXTRA_CERT_DIR" ]; then
     local _dir
     for _dir in ${EXTRA_CERT_DIR//,/ }; do
       log "同步证书到：${_dir}"
       mkdir -p "$_dir"
-      run_acme "同步证书到目录 ${_dir}" --install-cert -d "$CERT_ID" \
+      run_acme "[同步] 同步证书到目录 ${_dir}" --install-cert -d "$CERT_ID" \
         --key-file       "${_dir}/${DOMAIN}.key" \
         --fullchain-file "${_dir}/${DOMAIN}.fullchain.cer" \
         --cert-file      "${_dir}/${DOMAIN}.cer" \
@@ -275,7 +299,7 @@ do_issue() {
     log "证书已存在，跳过签发"
   else
     log "开始通过 Cloudflare DNS-01 签发证书 ..."
-    run_acme "签发证书" --issue --dns dns_cf "${DOMAIN_ARGS[@]}"
+    run_acme "[签发] 签发证书" --issue --dns dns_cf "${DOMAIN_ARGS[@]}"
     CERT_JUST_ISSUED=1
   fi
   deploy_and_sync
@@ -289,7 +313,7 @@ do_reissue() {
   write_env
   build_cert_id
   log "开始强制重新签发证书（无视到期时间，会生成新私钥）..."
-  run_acme "强制重新签发证书" --issue --dns dns_cf "${DOMAIN_ARGS[@]}" --force
+  run_acme "[签发] 强制重新签发证书" --issue --dns dns_cf "${DOMAIN_ARGS[@]}" --force
   CERT_JUST_ISSUED=1
   deploy_and_sync 1
   print_summary
@@ -303,8 +327,8 @@ do_renew() {
   mkdir -p "$ACME_HOME"
   log "开始续签检查（仅对临近/到期证书续签，未到期自动跳过）..."
   local out rc _next
-  if out="$("$ACME_BIN" --renew -d "$CERT_ID" --home "$ACME_HOME" 2>&1)"; then rc=0; else rc=$?; fi
-  printf '===== %s renew =====\n%s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$out" >>"$RAW_LOG"
+  rc=0; ACME_SKIP_RC=2 run_acme "[续签] 续签检查" --renew -d "$CERT_ID" --home "$ACME_HOME" || rc=$?
+  out="${LAST_ACME_OUT:-}"
   # acme.sh 退出码：0=已续签成功；2=RENEW_SKIP(未到期，正常跳过)；其它=真正出错
   if [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ]; then
     log "✗ 续签失败（退出码 $rc）；英文详情见 $RAW_LOG"
