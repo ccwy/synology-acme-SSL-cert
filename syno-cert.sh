@@ -26,14 +26,15 @@ INCLUDE_WILDCARD="yes"                    # 是否包含 *.DOMAIN 泛域名（ye
 CF_Token="在这里填Cloudflare_API_Token"     # CF API Token，权限：Zone → DNS → Edit
 ACME_EMAIL="you@your-real-domain.com"     # 接收 Let's Encrypt 通知的邮箱（不能用 example.com）
 
-DSM_USER="admin"                          # DSM 管理员账号（必须在 administrators 组）
-DSM_PASS="在这里填DSM密码"                  # DSM 密码
+DSM_USE_TEMP_ADMIN="yes"                  # yes=临时管理员部署（默认，免存管理员明文凭据，本机 root 运行才可用）
+DSM_USER=""                               # 仅 DSM_USE_TEMP_ADMIN=no 时填：DSM 管理员账号（必须在 administrators 组）
+DSM_PASS=""                               # 仅 DSM_USE_TEMP_ADMIN=no 时填：DSM 密码（会明文保存，不推荐）
 DSM_PORT="5000"                           # DSM 端口，默认 5000（HTTP）；如你的 DSM 用 HTTPS，改成 5001 或实际端口
 DSM_SCHEME="http"                         # 本地访问 DSM 的协议：http(默认5000) 或 https(默认5001)，须与端口匹配
 DSM_CERT_DESC="acme-${DOMAIN}"            # 证书在 DSM 里的描述名，随便起（不要含反斜杠）
 
-# 若 DSM 账号开了两步验证(OTP)：登录 DSM 勾选“记住此设备”，
-# 再把 device id 填到 DSM_DEVICE_ID（可为空）。更省事可单建一个关 2FA 的专用管理员。
+# 以下两项仅 DSM_USE_TEMP_ADMIN=no 且账号开两步验证(OTP)时才需要，临时管理员模式不用填。
+# 登录 DSM 勾选“记住此设备”，再把 device id 填到 DSM_DEVICE_ID（可为空）。
 DSM_DEVICE_NAME=""
 DSM_DEVICE_ID=""
 
@@ -121,9 +122,18 @@ require_root() {
 }
 
 check_config() {
-  case "$CF_Token$DSM_PASS" in
-    *在这里填*) echo "请先编辑脚本，填写 CF_Token 和 DSM_PASS 后再运行"; exit 1;;
+  case "$CF_Token" in
+    *在这里填*) echo "请先编辑脚本，填写 CF_Token 后再运行"; exit 1;;
   esac
+  if [ "$DSM_USE_TEMP_ADMIN" != "yes" ]; then
+    # 显式回退到已有管理员凭据时才要求填写（临时管理员模式不存明文、不静默回退）
+    if [ -z "$DSM_USER" ] || [ -z "$DSM_PASS" ]; then
+      echo "DSM_USE_TEMP_ADMIN=no 时必须填写 DSM_USER 和 DSM_PASS；或改回 yes 用临时管理员免存凭据"; exit 1
+    fi
+    case "$DSM_PASS" in
+      *在这里填*) echo "请先编辑脚本，填写 DSM_PASS 后再运行"; exit 1;;
+    esac
+  fi
   case "$ACME_EMAIL" in
     *@example.com|*@example.org) echo "ACME_EMAIL 不能用 example.com（LE 会拒绝注册），请填真实邮箱"; exit 1;;
   esac
@@ -175,35 +185,53 @@ install_acme() {
 write_env() {
   (
     umask 077
-    cat > "$ENV_FILE" <<EOF
-export CF_Token="${CF_Token}"
-export SYNO_USERNAME="${DSM_USER}"
-export SYNO_PASSWORD="${DSM_PASS}"
-export SYNO_CERTIFICATE="${DSM_CERT_DESC}"
-export SYNO_SCHEME="${DSM_SCHEME}"
-export SYNO_HOSTNAME="localhost"
-export SYNO_PORT="${DSM_PORT}"
-export SYNO_CREATE="1"
-export SYNO_Username="${DSM_USER}"
-export SYNO_Password="${DSM_PASS}"
-export SYNO_Certificate="${DSM_CERT_DESC}"
-export SYNO_Scheme="${DSM_SCHEME}"
-export SYNO_Hostname="localhost"
-export SYNO_Port="${DSM_PORT}"
-export SYNO_Create="1"
-EOF
-    if [ -n "$DSM_DEVICE_NAME" ]; then
-      cat >> "$ENV_FILE" <<EOF
-export SYNO_DEVICE_NAME="${DSM_DEVICE_NAME}"
-export SYNO_DEVICE_ID="${DSM_DEVICE_ID}"
-export SYNO_Device_Name="${DSM_DEVICE_NAME}"
-export SYNO_Device_ID="${DSM_DEVICE_ID}"
-EOF
-    fi
+    {
+      echo "export CF_Token=\"${CF_Token}\""
+      if [ "$DSM_USE_TEMP_ADMIN" = "yes" ]; then
+        # 临时管理员：钩子用群晖内置工具自动建临时管理员、部署后删除，不需也不保存管理员凭据
+        echo 'export SYNO_USE_TEMP_ADMIN="1"'
+      else
+        echo "export SYNO_USERNAME=\"${DSM_USER}\""
+        echo "export SYNO_PASSWORD=\"${DSM_PASS}\""
+        echo "export SYNO_Username=\"${DSM_USER}\""
+        echo "export SYNO_Password=\"${DSM_PASS}\""
+        if [ -n "$DSM_DEVICE_NAME" ]; then
+          echo "export SYNO_DEVICE_NAME=\"${DSM_DEVICE_NAME}\""
+          echo "export SYNO_DEVICE_ID=\"${DSM_DEVICE_ID}\""
+          echo "export SYNO_Device_Name=\"${DSM_DEVICE_NAME}\""
+          echo "export SYNO_Device_ID=\"${DSM_DEVICE_ID}\""
+        fi
+      fi
+      echo "export SYNO_CERTIFICATE=\"${DSM_CERT_DESC}\""
+      echo "export SYNO_SCHEME=\"${DSM_SCHEME}\""
+      echo 'export SYNO_HOSTNAME="localhost"'
+      echo "export SYNO_PORT=\"${DSM_PORT}\""
+      echo 'export SYNO_CREATE="1"'
+      echo "export SYNO_Certificate=\"${DSM_CERT_DESC}\""
+      echo "export SYNO_Scheme=\"${DSM_SCHEME}\""
+      echo 'export SYNO_Hostname="localhost"'
+      echo "export SYNO_Port=\"${DSM_PORT}\""
+      echo 'export SYNO_Create="1"'
+    } > "$ENV_FILE"
   )
   chmod 600 "$ENV_FILE"
+  # 清掉当前进程里可能残留的旧凭据变量，避免临时管理员模式误用
+  if [ "$DSM_USE_TEMP_ADMIN" = "yes" ]; then
+    unset SYNO_USERNAME SYNO_PASSWORD SYNO_Username SYNO_Password SYNO_DEVICE_NAME SYNO_DEVICE_ID SYNO_Device_Name SYNO_Device_ID
+  fi
   # shellcheck disable=SC1090
   . "$ENV_FILE"
+  # 临时管理员模式：清除 acme 以前保存的管理员凭据（旧版部署会明文存进证书 conf）
+  if [ "$DSM_USE_TEMP_ADMIN" = "yes" ]; then
+    local _conf
+    for _conf in "${ACME_HOME}"/*/*.conf "${ACME_HOME}/account.conf"; do
+      [ -f "$_conf" ] || continue
+      if grep -qE '^SAVED_SYNO_(Username|Password|USERNAME|PASSWORD|DEVICE_ID|Device_ID|TOTP_SECRET)=' "$_conf" 2>/dev/null; then
+        sed -i -E '/^SAVED_SYNO_(Username|Password|USERNAME|PASSWORD|DEVICE_ID|Device_ID|TOTP_SECRET)=/d' "$_conf"
+        log "已清除 acme 保存的旧 DSM 管理员凭据：${_conf}"
+      fi
+    done
+  fi
 }
 
 build_cert_id() {
@@ -235,6 +263,9 @@ deploy_and_sync() {
     return 0
   fi
   run_acme "[部署] 部署证书到群晖 DSM" --deploy -d "$CERT_ID" --deploy-hook synology_dsm
+  if [ "$DSM_USE_TEMP_ADMIN" = "yes" ]; then
+    log "临时管理员部署完成（钩子应已自动删除临时管理员；若曾中断部署，请到控制面板→用户与群组确认无残留临时管理员）"
+  fi
   if [ -n "$EXTRA_CERT_DIR" ]; then
     local _dir
     for _dir in ${EXTRA_CERT_DIR//,/ }; do
