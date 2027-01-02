@@ -11,6 +11,7 @@
 #   bash syno-cert.sh 5          # 仅重新部署+同步当前证书（不重签，= redeploy / deploy）
 #   bash syno-cert.sh 6          # 帮助（= help）
 #   bash syno-cert.sh 7          # 自动：首次签发/到期续签（放 DSM 任务计划用，= auto）
+#   bash syno-cert.sh 8          # 升级 acme.sh（= upgrade）
 #
 # acme.sh 用 tarball 安装（--nocron：群晖无 crontab）；证书续签用 DSM「任务计划」。
 #
@@ -144,13 +145,19 @@ install_acme() {
     echo ">> acme.sh 已就绪：$("$ACME_BIN" --version 2>/dev/null | tail -1)"
     return 0
   fi
+  download_install_acme "安装"
+}
+
+# 下载 tarball 并安装/覆盖升级 acme.sh（证书与配置在 ACME_HOME 下，覆盖安装不动它们）
+download_install_acme() {
+  local _verb="$1"
   if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
     echo "   ✗ 需要 curl 或 wget 才能安装 acme.sh"; exit 1
   fi
   local TMP_DIR="/tmp/acme_install_$$" installed="" url _src_bin _src_dir attempt
   rm -rf "$TMP_DIR"; mkdir -p "$TMP_DIR"
   for attempt in 1 2 3; do
-    echo ">> 安装 acme.sh ...（第 ${attempt}/3 次）"
+    echo ">> ${_verb} acme.sh ...（第 ${attempt}/3 次）"
     for url in "${ACME_TARBALL_URL:-}" "https://github.com/acmesh-official/acme.sh/archive/master.tar.gz"; do
       if [ -z "$url" ]; then continue; fi
       echo "   下载：$url"
@@ -166,11 +173,11 @@ install_acme() {
       if [ -z "$_src_bin" ] || [ ! -f "$_src_bin" ]; then echo "   ✗ 包结构不对，换下一个源"; continue; fi
       _src_dir="$(dirname "$_src_bin")"
       chmod +x "$_src_bin" 2>/dev/null || true
-      echo "   安装：sh acme.sh --install --nocron --noprofile"
+      echo "   ${_verb}：sh acme.sh --install --nocron --noprofile"
       if ( cd "$_src_dir" && sh ./acme.sh --install --nocron --noprofile --home "$ACME_HOME" -m "$ACME_EMAIL" >"$TMP_DIR/install.log" 2>&1 ); then
         installed=1; break
       else
-        echo "   ✗ 安装失败，错误如下（末尾几行）："; tail -8 "$TMP_DIR/install.log" 2>/dev/null || true; echo "   （换下一个源重试）"
+        echo "   ✗ ${_verb}失败，错误如下（末尾几行）："; tail -8 "$TMP_DIR/install.log" 2>/dev/null || true; echo "   （换下一个源重试）"
       fi
     done
     if [ -n "$installed" ]; then break; fi
@@ -178,7 +185,7 @@ install_acme() {
   done
   rm -rf "$TMP_DIR"
   if [ -f "$ACME_BIN" ] && [ ! -x "$ACME_BIN" ]; then chmod +x "$ACME_BIN" 2>/dev/null || true; fi
-  [ -x "$ACME_BIN" ] || { echo "acme.sh 安装失败（多次重试仍失败），请检查网络或 ACME_TARBALL_URL 后重跑"; exit 1; }
+  [ -x "$ACME_BIN" ] || { echo "acme.sh ${_verb}失败（多次重试仍失败），请检查网络或 ACME_TARBALL_URL 后重跑"; exit 1; }
   echo ">> acme.sh 已就绪：$("$ACME_BIN" --version 2>/dev/null | tail -1)"
 }
 
@@ -397,6 +404,26 @@ do_deploy_only() {
   deploy_and_sync 1
 }
 
+do_upgrade_acme() {
+  check_config
+  if [ -x "$ACME_BIN" ]; then
+    echo ">> 当前 acme.sh：$("$ACME_BIN" --version 2>/dev/null | tail -1)"
+  else
+    echo ">> acme.sh 未安装，将直接安装最新版"
+  fi
+  download_install_acme "升级"
+  # 清掉手动 --days 钉进证书 conf 的 Le_RenewalDays：升级不删它，不清则续期仍按旧天数
+  local _conf _n=0
+  for _conf in "$ACME_HOME"/*/*.conf; do
+    [ -f "$_conf" ] || continue
+    if grep -q '^Le_RenewalDays=' "$_conf"; then
+      sed -i '/^Le_RenewalDays=/d' "$_conf" && _n=$((_n+1)) && echo ">> 已清除 $_conf 里的 Le_RenewalDays（续期改按新版默认）"
+    fi
+  done
+  [ "$_n" -eq 0 ] && echo ">> 证书配置里没有 Le_RenewalDays，续期按新版默认"
+  echo ">> 完成。续期时间下次 auto/renew 检查时按新版规则计算。"
+}
+
 do_uninstall() {
   echo "==== 卸载：将删除 ${ACME_HOME}（含 acme.sh 与证书），不影响 DSM 和其他目录 ===="
   printf "确认请输入 YES（其它任意输入取消）："
@@ -416,6 +443,7 @@ show_menu() {
   echo "  5) 仅重新部署+同步当前证书（不重签）"
   echo "  6) 帮助"
   echo "  7) 自动（未签发则首次签发，已签发则到期续签；放任务计划用）"
+  echo "  8) 升级 acme.sh（覆盖升级到最新版，并清除钉住的续期天数）"
 }
 
 # ---------- 主调度 ----------
@@ -424,7 +452,7 @@ require_root
 ACTION="${1:-}"
 if [ -z "$ACTION" ]; then
   show_menu
-  printf "请输入序号 [1-7]："
+  printf "请输入序号 [1-8]："
   read -r ACTION || true
 fi
 
@@ -436,6 +464,7 @@ case "$ACTION" in
   5|redeploy|deploy|deploy-only) do_deploy_only ;;
   6|help|-h|--help)           show_menu; exit 0 ;;
   7|auto|ensure)              do_auto ;;
+  8|upgrade|update)           do_upgrade_acme ;;
   *)
     echo "未识别的操作：${ACTION}"
     show_menu
